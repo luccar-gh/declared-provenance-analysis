@@ -1,0 +1,28 @@
+# Participant data is confidential and must never be uploaded.
+# The folders stay in the repository (with an empty .gitkeep file), the files inside them do not.
+data/raw/**/*
+!data/raw/**/
+!data/raw/**/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/participants.csv
+
+# Outputs that hold participant level values
+results/exclusions.csv
+results/session_quality.csv
+figures/0*_*.png
+
+# Session logs written by the runner
+experiment/logs/
+
+# Audio files (adapted from film scenes, not shared)
+*.mp3
+*.wav
+*.ogg
+*.flac
+*.m4a
+
+# Python, Jupyter and system files
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
