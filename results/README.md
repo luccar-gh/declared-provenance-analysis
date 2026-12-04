@@ -12,4 +12,4 @@ These tables come from the notebook in `analysis/`. They only hold group values,
 | `nes_by_position.csv` | Mean engagement for each label at each position in the session |
 | `pair_model_simulation.csv` | Check of the pair model on simulated data |
 
-The figures are in `../figures/`. `report_fig1` is Figure 1 of the report. `residual_checks.png` shows the model diagnostics, `engagement_by_position.png` the label effect at each position, and `synchrony_by_pair_type.png` the pair synchrony by how many listeners in the pair heard the Human label.
+The figures are in `../figures/`. `report_fig1` is Figure 1 of the report. `residual_checks.png` shows the model diagnostics, `engagement_by_position.png` the label effect at each position, and `synchrony_by_pair_type.png` the synchrony of the pairs whose two listeners heard the same label (both AI or both Human), for each story.

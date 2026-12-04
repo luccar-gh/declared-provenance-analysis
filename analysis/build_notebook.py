@@ -14,9 +14,9 @@ md = lambda s: cells.append(nbf.v4.new_markdown_cell(s.strip("\n")))
 code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip("\n")))
 
 md(r"""
-# Declared Provenance (Human vs AI): analysis after feedback (v2)
+# Declared Provenance (Human vs AI): analysis
 
-Pipeline based on the study protocol, the course lecture on data analysis (week 10) and the instructor's feedback on our first analysis. The choices are explained in `../docs/analysis_notes.md`. Python only.
+Full analysis of the experiment, from the raw files to the results. Python only. Every step is explained in `../docs/analysis_notes.md`.
 
 **Inputs (read-only):** `data/raw/session_logs/P*.csv` (one file per session, written by `script.py`),
 `data/raw/questionnaire/questionnaire_manual.csv`, `data/raw/heart_rate/` (Firstbeat IBI),
@@ -26,11 +26,11 @@ Pipeline based on the study protocol, the course lecture on data analysis (week 
 
 0. Setup and frozen decisions
 1. Trial table and design check
-2. H1: NES (crossed random effects, stratified by position)
+2. H1: NES (crossed random effects; position as a covariate only if it improves the model)
 3. H2: heart-rate preprocessing (first 60 s dropped)
 4. H2a: synchrony above chance
-5. H2b: Human vs AI, dyadic model
-6. Box plots
+5. H2b: Human vs AI, dyadic model on same-condition pairs
+6. Box plots of NES
 7. Assumptions, outliers and sensitivity analyses
 8. Summary table
 """)
@@ -38,8 +38,19 @@ Pipeline based on the study protocol, the course lecture on data analysis (week 
 md(r"""
 ## 0. Setup and frozen decisions
 
-All choices are fixed here, before any Human vs AI comparison is computed (Week 10: avoid p-hacking and double dipping).
-`CHANGES_AFTER_FEEDBACK` lists what changed after the instructor's feedback on our first analysis, and why.
+All analysis choices are fixed in `DECISIONS` below, before any Human vs AI comparison is computed, to avoid choosing the analysis after seeing the result.
+
+**Main choices**
+- Each model has a single fixed effect of interest: the label (Human vs AI). Participant and recording are random effects (the stories are a sample of possible stimuli).
+- H1: the position of the audio (listening order, 1st–4th) is a covariate, added only if a model comparison shows that it improves the model.
+- H2: the first 60 s of each audio are not analysed (in the early sessions participants stood up before each audio, which produces a shared HR transient).
+- H2b: only pairs of listeners who heard the same recording in the same condition (both Human = HH, or both AI = AA), with a random effect for each person in the pair.
+
+**Deviations from the protocol**
+- No G1/G2 groups: `script.py` assigned Human/AI at random for each participant (2 + 2).
+- Python only: statsmodels `MixedLM` (variance components) instead of lme4; Wald z instead of Satterthwaite, together with LRT and permutation tests.
+- H2b uses pairs of listeners instead of each listener's average correlation with all the others (those averages share the same people, so they are not independent).
+- Heart rate for 21 of 22 participants (one recording stopped during the first story); 79 of 88 segments analysed after the 5% rule.
 """)
 
 code(r'''
@@ -55,6 +66,7 @@ import pandas as pd
 import statsmodels.formula.api as smf
 from scipy import signal, stats
 from scipy.interpolate import interp1d
+from scipy.linalg import solve_triangular
 from statsmodels.regression.mixed_linear_model import MixedLM, VCSpec
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.outliers_influence import variance_inflation_factor
@@ -71,7 +83,8 @@ for d in (PROC, FIG, RES):
 DECISIONS = {
     "participants": "codes P + experimenter digit + session number of that experimenter; pilots (P..p) excluded",
     "nes_score": "mean of the 12 items, items 1, 2, 5, 6, 9, 10 reverse-scored",
-    "h1_model": "NES ~ Human + C(Position) + (1|Participant) + (1|Recording)  [crossed random intercepts]",
+    "h1_model": "NES ~ Human + (1|Participant) + (1|Recording)  [crossed random intercepts]",
+    "h1_position": "covariate C(Position) added only if the ML LRT (3 df) against the model without it gives p < 0.05",
     "h1_test": "LRT (ML) with/without Human; Wald z from REML; label permutation within participant (5000)",
     "artefact_tool": "NeuroKit2 signal_fixpeaks, method='Kubios', iterative",
     "hr": "HR = 60 / RR, linear interp1d over the session at 10 Hz (cubic = sensitivity)",
@@ -80,29 +93,17 @@ DECISIONS = {
     "exclusion": "segment excluded if > 5% of its beats were corrected, or if the HR recording does not cover it",
     "pair_measure": "Pearson r between the two listeners' segments of the same recording, Fisher z",
     "h2a_test": "circular time-shift permutation of the mean pairwise z, 5000 shifts per recording, BH FDR over 4",
-    "h2b_model": "z ~ n_human (0/1/2) + position counts + (1|person_i) + (1|person_j) + (1|Recording); one shared person variance (multi-membership)",
-    "h2b_test": "LRT (ML) with/without n_human; label permutation within participant (2000), GLS t with null-model covariance",
-    "position": "categorical; in pairs, number of members (0-2) who heard the recording at position 2, 3, 4",
+    "h2b_pairs": "only same-condition pairs of the same recording: HH (both Human) and AA (both AI); mixed pairs not used",
+    "h2b_model": "z ~ Human + (1|person_i) + (1|person_j) + (1|Recording); one shared person variance (multi-membership)",
+    "h2b_test": "LRT (ML) with/without Human; label permutation within participant (2000), pairs re-selected for every permutation, GLS t",
     "outliers": ">= 3 SD: kept, analysis repeated without them",
     "alpha": 0.05,
 }
-CHANGES_AFTER_FEEDBACK = [
-    "Recording is a random effect (stories are a sample of possible stimuli), in both models. C(Recording) fixed = sensitivity.",
-    "C(Position) kept as a fixed categorical term: the analysis is stratified by position; Human - AI also shown within each position stratum.",
-    "First 60 s of each segment dropped in the main analysis (stand-up artefact); 30 s and 0 s = sensitivity. Later sessions have no stand-up.",
-    "H2 tested with a dyadic (pairwise) model with a random effect for each person in the pair; leave-one-out ISC kept as description only.",
-    "More data: all sessions with session log and questionnaire (all main sessions); HR where the file is available.",
-]
-DEVIATIONS = [
-    "No G1/G2 groups: script.py assigned Human/AI at random per participant (2 + 2).",
-    "Python only: statsmodels MixedLM (variance components) instead of lme4; Wald z instead of Satterthwaite, with LRT and permutation tests.",
-    "Heart rate data for 21 of the 22 participants, because one recording stopped during the first story.",
-]
 
 FS, SEG_S, TRIM, TRIM_SENS = 10, 240, 60, (30, 0)
 RECS = ["V1", "V2", "V3", "V4"]
 COL = {"AI": "#d95f02", "Human": "#1b9e77"}
-N_PERM_NES, N_PERM_PAIRS, N_SHIFT = 5000, 2000, 5000
+N_PERM_NES, N_PERM_PAIRS, N_SHIFT, N_SIM = 5000, 2000, 5000, 1000
 OPTIMIZERS = ("bfgs", "lbfgs", "powell", "nm")
 RNG = np.random.default_rng(2026)
 for k, v in DECISIONS.items():
@@ -170,11 +171,11 @@ md(r"""
 ## 2. H1: Narrative Engagement Scale
 
 - Items 1, 2, 5, 6, 9, 10 reverse-scored (`8 − x`); score = mean of the 12 items. Cronbach's α; subscales exploratory.
-- **Model** (instructor's feedback): `NES ~ Human + C(Position) + (1|Participant) + (1|Recording)`.
+- **Model** `NES ~ Human + (1|Participant) + (1|Recording)`. Human vs AI is the only fixed effect of interest.
   Participant and recording are **crossed** random intercepts (every participant hears every recording). In statsmodels they are fitted as variance components in a single group.
-- **Stratification by position**: `C(Position)` gives each position stratum (1st–4th) its own baseline, so Human vs AI is compared within strata and then pooled.
-  The within-stratum differences are also shown directly (table and figure 09).
-- Tests: LRT (ML) for Human; Wald z (REML); permutation of the labels within each participant (keeps each person's 2 + 2), statistic = GLS t of Human with the covariance of the null model. Paired t / Wilcoxon on per-participant means as the Week 10 simple check.
+- **Position** (order of the audio, 1st–4th) is a **covariate**. Model comparison (ML, LRT with 3 df, and AIC): `NES ~ Human` vs `NES ~ Human + C(Position)`.
+  The covariate is kept only if it improves the model (LRT p < 0.05). Human − AI within each position is shown as a description (table and figure 09).
+- Tests: LRT (ML) for Human; Wald z (REML); permutation of the labels within each participant (keeps each person's 2 + 2), statistic = GLS t of Human with the covariance of the null model. Paired t / Wilcoxon on per-participant means as a simple check.
 """)
 
 code(r'''
@@ -318,9 +319,19 @@ def show(res):
 
 
 VC_NES = {"participant": "0 + C(participant)", "recording": "0 + C(recording)"}
-H1_FULL, H1_NULL = "nes ~ human + C(position)", "nes ~ C(position)"
+
+# Model comparison for the position covariate (ML): does C(Position) improve the model with Human?
+pos_cmp = lmm_lrt(trials, "nes ~ human + C(position)", "nes ~ human", VC_NES, None)
+ml_pos, ml_nopos = (fit_vc(f, trials, VC_NES, False) for f in ("nes ~ human + C(position)", "nes ~ human"))
+aic = lambda r: -2 * r.llf + 2 * (len(r.fe_params) + len(r.vcomp) + 1)
+USE_POSITION = pos_cmp["p_lrt"] < DECISIONS["alpha"]
+print(f"Position covariate: LRT chi2({pos_cmp['df_lr']}) = {pos_cmp['lr']:.3f}, p = {pos_cmp['p_lrt']:.4f}; "
+      f"AIC without = {aic(ml_nopos):.1f}, with = {aic(ml_pos):.1f}  ->  position {'kept' if USE_POSITION else 'not kept'}\n")
+
+COV = " + C(position)" if USE_POSITION else ""
+H1_FULL, H1_NULL = "nes ~ human" + COV, "nes ~ 1" + COV
 h1 = lmm_lrt(trials, H1_FULL, H1_NULL, VC_NES, "human")
-print("H1 LMM (crossed random intercepts):"); show(h1)
+print(f"H1 LMM (crossed random intercepts): {H1_FULL}"); show(h1)
 print(h1["model"].summary())
 
 Z_NES = {"participant": dummies(trials["participant"]), "recording": dummies(trials["recording"])}
@@ -333,7 +344,7 @@ print("H1 paired tests (per-participant means):"); show(h1_paired)
 ''')
 
 code(r'''
-# Stratified by position: Human - AI inside each position stratum (description of what C(Position) adjusts for)
+# Description: Human - AI inside each position (listening order); is the label effect the same at every position?
 strata = (trials.groupby(["position", "condition"])["nes"].agg(["mean", "std", "count"]).unstack("condition"))
 strata.columns = [f"{a}_{b}" for a, b in strata.columns]
 strata["diff_Human_minus_AI"] = strata["mean_Human"] - strata["mean_AI"]
@@ -362,7 +373,7 @@ md(r"""
 2. **Artefacts.** NeuroKit2 Kubios, iterative, on each participant's raw RR; every corrected beat is logged.
 3. **HR** = 60/RR, interpolated over the session at 10 Hz (linear; cubic = sensitivity).
 4. **Segments** are aligned with the device clock and the log time of each audio (the stand-up is not used for alignment).
-   The **first 60 s are dropped** (instructor's feedback: the stand-up before each audio produces a shared HR transient that inflates synchrony); the analysed window is 60–240 s, linearly detrended.
+   The **first 60 s are dropped**: in the early sessions participants stood up before each audio, which produces a shared HR transient that would inflate synchrony; the analysed window is 60–240 s, linearly detrended.
 5. **Exclusion**: > 5% corrected beats in the analysed window, or HR not recorded for the whole window.
 """)
 
@@ -563,11 +574,15 @@ def pair_table(seg, include):
             rows.append({"recording": rec, "p_i": pids[a], "p_j": pids[b], "r": R[a, b], "z": np.arctanh(R[a, b]),
                          "cond_i": i["condition"], "cond_j": j["condition"], "pos_i": i["position"], "pos_j": j["position"]})
     df = pd.DataFrame(rows)
-    df["n_human"] = (df["cond_i"] == "Human").astype(int) + (df["cond_j"] == "Human").astype(int)
-    df["pair_type"] = df["n_human"].map({0: "AA", 1: "HA", 2: "HH"})
-    for k in (2, 3, 4):
-        df[f"pos{k}"] = (df["pos_i"] == k).astype(int) + (df["pos_j"] == k).astype(int)
+    hi, hj = df["cond_i"] == "Human", df["cond_j"] == "Human"
+    df["pair_type"] = np.where(hi & hj, "HH", np.where(~hi & ~hj, "AA", "HA"))
+    df["human"] = (df["pair_type"] == "HH").astype(int)
     return df, mats
+
+
+def same_condition(df):
+    # H2b uses only pairs who heard the recording in the same condition: HH (human = 1) and AA (human = 0).
+    return df[df["pair_type"] != "HA"].reset_index(drop=True)
 
 
 def circular_shift_test(X, n_shift=N_SHIFT, rng=RNG):
@@ -617,17 +632,17 @@ fig.savefig(FIG / "05_isc_synchrony.png", dpi=150, bbox_inches="tight"); plt.sho
 ''')
 
 md(r"""
-## 5. H2b: Human vs AI, dyadic model
+## 5. H2b: Human vs AI, dyadic model on same-condition pairs
 
-One row per **pair of listeners of the same recording**; DV = Fisher z of their HR correlation (instructor's feedback: a random effect for each person in the pair).
+One row per **pair of listeners who heard the same recording in the same condition**: both with the Human label (HH) or both with the AI label (AA).
+DV = Fisher z of the Pearson correlation between the two listeners' HR (analysed window). Mixed pairs (one Human, one AI) are not used.
 
-`z ~ n_human + pos2 + pos3 + pos4 + (1|person_i) + (1|person_j) + (1|Recording)`
+`z ~ Human + (1|person_i) + (1|person_j) + (1|Recording)`
 
-- `n_human` = how many of the two listeners saw the "Human" label (0 = AA, 1 = HA, 2 = HH): β = change in pair synchrony for each member who believes the story is human.
-- `pos2..pos4` = how many of the two members heard the recording at that position (stratification by position, symmetric in i and j; position 1 = reference).
+- `Human` = 1 for HH pairs, 0 for AA pairs: the **only fixed effect**. β = difference in synchrony between pairs who both believe the story is human and pairs who both believe it is AI.
 - **Multi-membership**: each person appears in many pairs, as member i or j. The person random effect has one variance and enters every row twice (one column per person, with a 1 for both members), so the dependency between pairs that share a person is modelled. Recording is a crossed random intercept.
 - Fitted with statsmodels `MixedLM` and a hand-built variance-component design (`VCSpec`), validated below on simulated data with the same structure.
-- Tests: LRT (ML) for `n_human`; permutation of the labels within each participant (2000; pairs recomputed from the permuted labels), statistic = GLS t with the null-model covariance.
+- Tests: LRT (ML) for `Human`; permutation of the labels within each participant (2000). After every permutation the same-condition pairs are selected again from the permuted labels; statistic = GLS t with the covariance of the null model (fitted once on all pairs).
 """)
 
 code(r'''
@@ -656,7 +671,7 @@ def fit_pairs(y, X, Zs, reml):
     return best_fit(model, reml, "pair model")
 
 
-def pair_lmm(pairs, test=("n_human",), cov=("pos2", "pos3", "pos4"), rec_random=True):
+def pair_lmm(pairs, test=("human",), cov=(), rec_random=True):
     X1, Zs = pair_design(pairs, list(test) + list(cov), rec_random)
     X0 = X1.drop(columns=list(test))
     reml1, reml0 = fit_pairs(pairs["z"], X1, Zs, True), fit_pairs(pairs["z"], X0, Zs, True)
@@ -670,22 +685,40 @@ def pair_lmm(pairs, test=("n_human",), cov=("pos2", "pos3", "pos4"), rec_random=
     return out
 
 
-def pair_perm(pairs, res, n_perm=N_PERM_PAIRS, rng=RNG):
-    # Shuffle labels within participant (all HR participants, 2 + 2 kept), recompute n_human for every pair.
+def pair_perm(pairs_all, n_perm=N_PERM_PAIRS, rng=RNG):
+    # Labels shuffled within participant (all HR participants, 2 + 2 kept). For every permutation the same-condition
+    # pairs (HH, AA) are selected again and the GLS t of Human is computed on them, with the covariance V of the
+    # null model z ~ 1 + random effects fitted once on all pairs (V restricted to the selected pairs).
+    X, Zs = pair_design(pairs_all, [])
+    V = null_cov(fit_pairs(pairs_all["z"], X, Zs, True), Zs)
     tr = trials[trials["participant"].isin(HR_PIDS)].reset_index(drop=True)
-    P = permute_labels(tr, n_perm, rng)
     pos = {k: i for i, k in enumerate(zip(tr["participant"], tr["recording"]))}
-    ii = pairs.apply(lambda r: pos[(r["p_i"], r["recording"])], axis=1).to_numpy()
-    jj = pairs.apply(lambda r: pos[(r["p_j"], r["recording"])], axis=1).to_numpy()
-    return gls_perm_test(pairs["z"].to_numpy(), res["X0"].to_numpy(), pairs["n_human"].to_numpy(float),
-                         P[ii] + P[jj], null_cov(res["null_reml"], res["Zs"]))
+    ii = np.array([pos[k] for k in zip(pairs_all["p_i"], pairs_all["recording"])])
+    jj = np.array([pos[k] for k in zip(pairs_all["p_j"], pairs_all["recording"])])
+    z = pairs_all["z"].to_numpy()
+
+    def t_gls(lab):
+        hi, hj = lab[ii], lab[jj]
+        S = np.flatnonzero(hi == hj)
+        L = np.linalg.cholesky(V[np.ix_(S, S)])
+        yw = solve_triangular(L, z[S], lower=True)
+        one, xw = (solve_triangular(L, a, lower=True) for a in (np.ones(len(S)), hi[S]))
+        rx = xw - one * (one @ xw) / (one @ one)
+        ry = yw - one * (one @ yw) / (one @ one)
+        return (rx @ ry) / np.sqrt(rx @ rx)
+
+    t_obs = t_gls(tr["human"].to_numpy(float))
+    P = permute_labels(tr, n_perm, rng)
+    t_null = np.array([t_gls(P[:, b]) for b in range(n_perm)])
+    return {"t_gls": t_obs, "n_perm": n_perm, "p_perm": (1 + (np.abs(t_null) >= abs(t_obs)).sum()) / (n_perm + 1)}
 ''')
 
 code(r'''
-# Validation on simulated data with the real pair structure: does the model recover known parameters?
+# Validation on simulated data with the real structure of the same-condition pairs: does the model recover known parameters?
+same = same_condition(pairs)
 def simulate(pairs, beta, s2_person, s2_rec, s2_res, rng):
-    X, Zs = pair_design(pairs, ["n_human", "pos2", "pos3", "pos4"])
-    y = (0.1 + beta * pairs["n_human"].to_numpy() + Zs["person"] @ rng.normal(0, np.sqrt(s2_person), Zs["person"].shape[1])
+    X, Zs = pair_design(pairs, ["human"])
+    y = (0.1 + beta * pairs["human"].to_numpy() + Zs["person"] @ rng.normal(0, np.sqrt(s2_person), Zs["person"].shape[1])
          + Zs["recording"] @ rng.normal(0, np.sqrt(s2_rec), 4) + rng.normal(0, np.sqrt(s2_res), len(pairs)))
     return pairs.assign(z=y)
 
@@ -693,9 +726,9 @@ def simulate(pairs, beta, s2_person, s2_rec, s2_res, rng):
 TRUE = dict(beta=0.03, s2_person=0.005, s2_rec=0.002, s2_res=0.02)
 sim_rng = np.random.default_rng(7)
 sim = []
-for b in range(100):
-    s = pair_lmm(simulate(pairs, rng=sim_rng, **TRUE))
-    s0 = pair_lmm(simulate(pairs, rng=sim_rng, **{**TRUE, "beta": 0.0}))
+for b in range(N_SIM):
+    s = pair_lmm(simulate(same, rng=sim_rng, **TRUE))
+    s0 = pair_lmm(simulate(same, rng=sim_rng, **{**TRUE, "beta": 0.0}))
     sim.append({"beta": s["beta"], "covered": abs(s["beta"] - TRUE["beta"]) <= 1.96 * s["se"], "var_person": s["var_person"],
                 "var_recording": s["var_recording"], "var_residual": s["var_residual"], "type1_lrt": s0["p_lrt"] < 0.05})
 sim = pd.DataFrame(sim)
@@ -704,35 +737,37 @@ print(sim.agg(["mean", "std"]).round(4).to_string())
 ''')
 
 code(r'''
-h2 = pair_lmm(pairs)
-print("H2 dyadic LMM:"); show({k: v for k, v in h2.items() if k not in ("Zs", "X0")})
+h2 = pair_lmm(same)
+print(f"H2 dyadic LMM on same-condition pairs ({(same['human'] == 1).sum()} HH, {(same['human'] == 0).sum()} AA):")
+show({k: v for k, v in h2.items() if k not in ("Zs", "X0")})
 print(h2["model"].summary())
-h2_perm = pair_perm(pairs, h2)
+h2_perm = pair_perm(pairs)
 print("H2 label permutation:"); show(h2_perm)
-print("\nMean pair z by pair type:")
+print("\nMean pair z by pair type (HA = mixed pairs, not used in the model):")
 print(pairs.groupby("pair_type")["z"].agg(["mean", "std", "count"]).round(4))
+print("\nBy recording:")
+print(same.groupby(["recording", "pair_type"])["z"].agg(["mean", "count"]).unstack().round(4))
 ''')
 
 code(r'''
 fig, axes = plt.subplots(1, 5, figsize=(17, 4), sharey=True)
 for ax, rec in zip(axes, ["all"] + RECS):
-    d = pairs if rec == "all" else pairs[pairs["recording"] == rec]
-    groups = [d.loc[d["n_human"] == k, "z"] for k in (0, 1, 2)]
-    ax.boxplot(groups, positions=[0, 1, 2], widths=0.5, showfliers=False, medianprops=dict(color="k"))
+    d = same if rec == "all" else same[same["recording"] == rec]
+    groups = [d.loc[d["human"] == k, "z"] for k in (0, 1)]
+    ax.boxplot(groups, positions=[0, 1], widths=0.5, showfliers=False, medianprops=dict(color="k"))
     for k, g in enumerate(groups):
-        ax.scatter(k + RNG.uniform(-0.15, 0.15, len(g)), g, s=8, alpha=0.5, color=["#d95f02", "#7570b3", "#1b9e77"][k])
+        ax.scatter(k + RNG.uniform(-0.15, 0.15, len(g)), g, s=8, alpha=0.5, color=[COL["AI"], COL["Human"]][k])
     ax.axhline(0, color="grey", lw=0.6, ls=":")
-    ax.set_xticks([0, 1, 2]); ax.set_xticklabels(["AA", "HA", "HH"]); ax.set_title(f"{rec} (pairs = {len(d)})")
+    ax.set_xticks([0, 1]); ax.set_xticklabels(["AA", "HH"]); ax.set_title(f"{rec} (pairs = {len(d)})")
 axes[0].set_ylabel("pair synchrony (Fisher z)")
-fig.suptitle(f"Pair synchrony by number of 'Human' labels in the pair; beta = {h2['beta']:.3f} per Human member, LRT p = {h2['p_lrt']:.3f}")
+fig.suptitle(f"Synchrony of same-condition pairs: HH - AA = {h2['beta']:.3f}, LRT p = {h2['p_lrt']:.3f}")
 fig.tight_layout(); fig.savefig(FIG / "06_pairs_condition.png", dpi=150); plt.show()
 ''')
 
 md(r"""
-## 6. Box plots
+## 6. Box plots of NES
 
-NES by condition (trials, per-participant means, recording × condition) and synchrony by pair type.
-The leave-one-out ISC (mean z of a listener with all the others) is shown as a **description only**: its values are not independent, the test is the dyadic model above.
+NES by label: all trials, per-participant means, and recording × label. (Synchrony by pair type is in figure 06.)
 """)
 
 code(r'''
@@ -745,42 +780,26 @@ def boxplot_by(ax, groups, labels, colors, ylabel, title, rng=np.random.default_
     ax.set_xticks(range(len(groups))); ax.set_xticklabels(labels); ax.set_ylabel(ylabel); ax.set_title(title)
 
 
-loo = [{"participant": p, "recording": rec, "isc_loo_z": np.nanmean(np.arctanh(np.clip(np.delete(R[a], a), -0.999999, 0.999999)))}
-       for rec, (pids, R) in pair_mats.items() for a, p in enumerate(pids)]
-trials = trials.drop(columns=[c for c in ("isc_loo_z",) if c in trials]).merge(pd.DataFrame(loo), on=["participant", "recording"], how="left")
-
-CONDS, PT = ["AI", "Human"], ["AA", "HA", "HH"]
-PT_COL = {"AA": "#d95f02", "HA": "#7570b3", "HH": "#1b9e77"}
+CONDS = ["AI", "Human"]
 pm = trials.groupby(["participant", "condition"])["nes"].mean().reset_index()
-fig, axes = plt.subplots(2, 3, figsize=(16, 8.5))
-boxplot_by(axes[0, 0], [trials.loc[trials["condition"] == c, "nes"] for c in CONDS], CONDS, [COL[c] for c in CONDS], "NES (1-7)", "NES: all trials")
-boxplot_by(axes[0, 1], [pm.loc[pm["condition"] == c, "nes"] for c in CONDS], CONDS, [COL[c] for c in CONDS], "NES (1-7)", "NES: per-participant means")
+fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
+boxplot_by(axes[0], [trials.loc[trials["condition"] == c, "nes"] for c in CONDS], CONDS, [COL[c] for c in CONDS], "NES (1-7)", "NES: all trials")
+boxplot_by(axes[1], [pm.loc[pm["condition"] == c, "nes"] for c in CONDS], CONDS, [COL[c] for c in CONDS], "NES (1-7)", "NES: per-participant means")
 g, l, c = [], [], []
 for rec in RECS:
     for cond in CONDS:
         g.append(trials.loc[(trials["recording"] == rec) & (trials["condition"] == cond), "nes"]); l.append(f"{rec}\n{cond}"); c.append(COL[cond])
-boxplot_by(axes[0, 2], g, l, c, "NES (1-7)", "NES: recording x condition"); axes[0, 2].tick_params(axis="x", labelsize=8)
-boxplot_by(axes[1, 0], [pairs.loc[pairs["pair_type"] == t, "z"] for t in PT], PT, [PT_COL[t] for t in PT], "pair z", "Synchrony: pairs by type")
-d = trials.dropna(subset=["isc_loo_z"])
-boxplot_by(axes[1, 1], [d.loc[d["condition"] == cnd, "isc_loo_z"] for cnd in CONDS], CONDS, [COL[cnd] for cnd in CONDS],
-           "ISC leave-one-out (z)", "Leave-one-out ISC (descriptive)")
-g, l, c = [], [], []
-for rec in RECS:
-    for t in PT:
-        g.append(pairs.loc[(pairs["recording"] == rec) & (pairs["pair_type"] == t), "z"]); l.append(f"{rec}\n{t}"); c.append(PT_COL[t])
-boxplot_by(axes[1, 2], g, l, c, "pair z", "Synchrony: recording x pair type"); axes[1, 2].tick_params(axis="x", labelsize=7)
-for a in axes[1]:
-    a.axhline(0, color="grey", lw=0.6, ls=":")
+boxplot_by(axes[2], g, l, c, "NES (1-7)", "NES: recording x label"); axes[2].tick_params(axis="x", labelsize=8)
 fig.tight_layout(); fig.savefig(FIG / "07_boxplots.png", dpi=150); plt.show()
 ''')
 
 md(r"""
 ## 7. Assumptions, outliers and sensitivity analyses
 
-- **LMM assumptions** (Week 10): residual normality (Q-Q, Shapiro-Wilk), residuals vs fitted, VIF of the fixed predictors.
+- **LMM assumptions**: residual normality (Q-Q, Shapiro-Wilk), residuals vs fitted, VIF of the fixed predictors.
 - **Outliers** ≥ 3 SD: kept; analysis repeated without them.
-- **H1 sensitivity**: `C(Recording)` fixed instead of random; random slope of Human per participant (uncorrelated, `||`).
-- **H2 sensitivity**: first 30 s / 0 s dropped instead of 60 s; cubic interpolation; Firstbeat flags for the 5% rule; `Recording` fixed; pair type as a 3-level factor (HH vs AA).
+- **H1 sensitivity**: `C(Recording)` fixed instead of random; random slope of Human per participant (uncorrelated, `||`); with (or without) the position covariate, whichever the main model does not use.
+- **H2 sensitivity**: first 30 s / 0 s dropped instead of 60 s; cubic interpolation; Firstbeat flags for the 5% rule; `Recording` fixed.
 """)
 
 code(r'''
@@ -802,7 +821,7 @@ assump_df = pd.DataFrame(assump).T
 print(assump_df.round(3))
 
 out_nes = trials.loc[((trials["nes"] - trials["nes"].mean()) / trials["nes"].std()).abs() >= 3, ["participant", "recording", "nes"]]
-out_pairs = pairs.loc[((pairs["z"] - pairs["z"].mean()) / pairs["z"].std()).abs() >= 3, ["recording", "p_i", "p_j", "z"]]
+out_pairs = same.loc[((same["z"] - same["z"].mean()) / same["z"].std()).abs() >= 3, ["recording", "p_i", "p_j", "z"]]
 print(f"\nNES outliers >= 3 SD: {len(out_nes)}"); print(out_nes.to_string() if len(out_nes) else "")
 print(f"Pair outliers >= 3 SD: {len(out_pairs)}"); print(out_pairs.to_string() if len(out_pairs) else "")
 ''')
@@ -812,6 +831,10 @@ code(r'''
 h1_rows = [{"analysis": "main: Recording random", **{k: h1[k] for k in ("n_obs", "beta", "se", "p_wald", "p_lrt")}, "p_perm": h1_perm["p_perm"]}]
 r = lmm_lrt(trials, H1_FULL + " + C(recording)", H1_NULL + " + C(recording)", {"participant": "0 + C(participant)"}, "human")
 h1_rows.append({"analysis": "Recording fixed", **{k: r[k] for k in ("n_obs", "beta", "se", "p_wald", "p_lrt")}})
+alt_cov = "" if USE_POSITION else " + C(position)"
+r = lmm_lrt(trials, "nes ~ human" + alt_cov, "nes ~ 1" + alt_cov, VC_NES, "human")
+h1_rows.append({"analysis": "without position covariate" if USE_POSITION else "with position covariate",
+                **{k: r[k] for k in ("n_obs", "beta", "se", "p_wald", "p_lrt")}})
 try:
     r = lmm_lrt(trials, H1_FULL, H1_NULL, {**VC_NES, "slope": "0 + C(participant):human"}, "human")
     h1_rows.append({"analysis": "random slope Human | participant (||)", **{k: r[k] for k in ("n_obs", "beta", "se", "p_wald", "p_lrt")},
@@ -832,43 +855,37 @@ code(r'''
 def h2_row(label, seg, include, rec_random=True, perm=True):
     pr, _ = pair_table(seg, include)
     syn, _ = synchrony_tests(seg, include)
-    res = pair_lmm(pr, rec_random=rec_random)
-    row = {"analysis": label, "pairs": len(pr), **{f"p_sync_{a}": b for a, b in zip(syn["recording"], syn["p_fdr"])},
-           "beta_n_human": res["beta"], "se": res["se"], "p_wald": res["p_wald"], "p_lrt": res["p_lrt"]}
+    res = pair_lmm(same_condition(pr), rec_random=rec_random)
+    row = {"analysis": label, "pairs_HH_AA": res["n_pairs"], **{f"p_sync_{a}": b for a, b in zip(syn["recording"], syn["p_fdr"])},
+           "beta_HH_minus_AA": res["beta"], "se": res["se"], "p_wald": res["p_wald"], "p_lrt": res["p_lrt"]}
     if perm:
-        row["p_perm"] = pair_perm(pr, res)["p_perm"]
+        row["p_perm"] = pair_perm(pr)["p_perm"]
     return row
 
 
-h2_rows = [{"analysis": f"main: first {TRIM} s dropped", "pairs": len(pairs), **{f"p_sync_{a}": b for a, b in zip(sync["recording"], sync["p_fdr"])},
-            "beta_n_human": h2["beta"], "se": h2["se"], "p_wald": h2["p_wald"], "p_lrt": h2["p_lrt"], "p_perm": h2_perm["p_perm"]}]
+h2_rows = [{"analysis": f"main: first {TRIM} s dropped", "pairs_HH_AA": len(same), **{f"p_sync_{a}": b for a, b in zip(sync["recording"], sync["p_fdr"])},
+            "beta_HH_minus_AA": h2["beta"], "se": h2["se"], "p_wald": h2["p_wald"], "p_lrt": h2["p_lrt"], "p_perm": h2_perm["p_perm"]}]
 for tr in TRIM_SENS:
     h2_rows.append(h2_row(f"first {tr} s dropped", segments(tr), include_rule(tr)))
 h2_rows.append(h2_row("cubic interpolation", segments(TRIM, "cubic"), INCLUDE))
 h2_rows.append(h2_row("5% rule with Firstbeat flags", SEG, {k: v and SEGINFO.get(k) is not None for k, v in include_rule(TRIM, "fb_flag_t").items()}))
-r = pair_lmm(pairs, rec_random=False)
-h2_rows.append({"analysis": "Recording fixed", "pairs": len(pairs), "beta_n_human": r["beta"], "se": r["se"], "p_wald": r["p_wald"], "p_lrt": r["p_lrt"]})
+r = pair_lmm(same, rec_random=False)
+h2_rows.append({"analysis": "Recording fixed", "pairs_HH_AA": len(same), "beta_HH_minus_AA": r["beta"], "se": r["se"], "p_wald": r["p_wald"], "p_lrt": r["p_lrt"]})
 if len(out_pairs):
-    d = pairs.drop(index=out_pairs.index)
+    d = same.drop(index=out_pairs.index).reset_index(drop=True)
     r = pair_lmm(d)
-    h2_rows.append({"analysis": "without outlier pairs", "pairs": len(d), "beta_n_human": r["beta"], "se": r["se"], "p_wald": r["p_wald"], "p_lrt": r["p_lrt"]})
+    h2_rows.append({"analysis": "without outlier pairs", "pairs_HH_AA": len(d), "beta_HH_minus_AA": r["beta"], "se": r["se"], "p_wald": r["p_wald"], "p_lrt": r["p_lrt"]})
 sens_h2 = pd.DataFrame(h2_rows)
 sens_h2.to_csv(RES / "sensitivity_h2.csv", index=False)
 print("(p_sync_* = FDR-corrected synchrony tests)")
 print(sens_h2.round(4).to_string(index=False))
-
-# Pair type as a 3-level factor: HH and HA vs AA, LRT with 2 df
-pt = pairs.assign(HA=(pairs["pair_type"] == "HA").astype(int), HH=(pairs["pair_type"] == "HH").astype(int))
-h2_factor = pair_lmm(pt, test=("HA", "HH"))
-m = h2_factor["model"]
-print(f"\n3-level pair type: HH - AA = {m.fe_params['HH']:.4f} (SE {m.bse_fe['HH']:.4f}, p = {m.pvalues['HH']:.4f}); "
-      f"HA - AA = {m.fe_params['HA']:.4f} (p = {m.pvalues['HA']:.4f}); LRT chi2(2) = {h2_factor['lr']:.3f}, p = {h2_factor['p_lrt']:.4f}")
 ''')
 
 md("## 8. Summary table and output files")
 
 code(r'''
 summary = pd.DataFrame([
+    {"hypothesis": "H1 NES", "test": f"model comparison: position covariate (LRT chi2, 3 df) -> {'kept' if USE_POSITION else 'not kept'}", "estimate": pos_cmp["lr"], "SE": np.nan, "p": pos_cmp["p_lrt"]},
     {"hypothesis": "H1 NES", "test": "LMM beta Human vs AI (Wald z, REML)", "estimate": h1["beta"], "SE": h1["se"], "p": h1["p_wald"]},
     {"hypothesis": "H1 NES", "test": "LRT with/without Human (chi2, 1 df)", "estimate": h1["lr"], "SE": np.nan, "p": h1["p_lrt"]},
     {"hypothesis": "H1 NES", "test": f"label permutation ({N_PERM_NES}), GLS t", "estimate": h1_perm["t_gls"], "SE": np.nan, "p": h1_perm["p_perm"]},
@@ -876,16 +893,17 @@ summary = pd.DataFrame([
     {"hypothesis": "H1 NES", "test": "paired Wilcoxon", "estimate": h1_paired["W"], "SE": np.nan, "p": h1_paired["p_wilcoxon"]},
     *[{"hypothesis": "H2a synchrony", "test": f"circular shift {r.recording} (m = {r.m}); FDR p = {r.p_fdr:.4f}", "estimate": r.mean_z, "SE": np.nan, "p": r.p}
       for r in sync.itertuples()],
-    {"hypothesis": "H2b pairs", "test": "dyadic LMM beta per Human member (Wald z, REML)", "estimate": h2["beta"], "SE": h2["se"], "p": h2["p_wald"]},
-    {"hypothesis": "H2b pairs", "test": "LRT with/without n_human (chi2, 1 df)", "estimate": h2["lr"], "SE": np.nan, "p": h2["p_lrt"]},
+    {"hypothesis": "H2b pairs", "test": f"dyadic LMM beta HH vs AA pairs ({len(same)} pairs; Wald z, REML)", "estimate": h2["beta"], "SE": h2["se"], "p": h2["p_wald"]},
+    {"hypothesis": "H2b pairs", "test": "LRT with/without Human (chi2, 1 df)", "estimate": h2["lr"], "SE": np.nan, "p": h2["p_lrt"]},
     {"hypothesis": "H2b pairs", "test": f"label permutation ({N_PERM_PAIRS}), GLS t", "estimate": h2_perm["t_gls"], "SE": np.nan, "p": h2_perm["p_perm"]},
 ])
 summary.to_csv(RES / "summary.csv", index=False)
-print(f"H1: {len(PIDS)} participants, {len(trials)} trials  |  H2: {pairs[['p_i', 'p_j']].stack().nunique()} participants, {len(pairs)} pairs")
+print(f"H1: {len(PIDS)} participants, {len(trials)} trials  |  H2: {pairs[['p_i', 'p_j']].stack().nunique()} participants, "
+      f"{len(pairs)} pairs (H2a), {len(same)} same-condition pairs (H2b)")
 print(summary.round(4).to_string(index=False))
 
 out_cols = ["participant", "experimenter", "position", "recording", "condition", "start_iso", "nes", *[f"nes_{s}" for s in SUBSCALES], *ITEMS,
-            "hr_recorded", "pct_corrected", "pct_flagged_firstbeat", "include_isc", "exclusion_reason", "isc_loo_z"]
+            "hr_recorded", "pct_corrected", "pct_flagged_firstbeat", "include_isc", "exclusion_reason"]
 trials[out_cols].to_csv(PROC / "trials.csv", index=False)
 pairs.to_csv(PROC / "pairs.csv", index=False)
 sess_qc.to_csv(RES / "session_quality.csv")

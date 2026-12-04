@@ -1,8 +1,8 @@
-"""Figure 1 for the report: engagement by label (H1) and heart-rate synchrony by pair type (H2b).
+"""Figure 1 for the report: engagement by label (H1) and heart-rate synchrony of same-label pairs (H2b).
 
 Reads the outputs of analysis_protocol.ipynb (data/processed/trials.csv, pairs.csv), so run the notebook first.
 Writes figures/report_fig1.pdf (for LaTeX) and figures/report_fig1.png (preview).
-Run from data_processing/code/:  python report_figures.py
+Run from this folder:  python report_figures.py
 """
 from pathlib import Path
 
@@ -16,7 +16,7 @@ trials = pd.read_csv(ROOT / "data" / "processed" / "trials.csv")
 pairs = pd.read_csv(ROOT / "data" / "processed" / "pairs.csv")
 
 # Validated categorical slots 1-3 (colorblind-safe as a set); x-axis labels name every group.
-COL = {"AI": "#eb6834", "Human": "#2a78d6", "AA": "#eb6834", "HA": "#1baf7a", "HH": "#2a78d6"}
+COL = {"AI": "#eb6834", "Human": "#2a78d6", "AA": "#eb6834", "HH": "#2a78d6"}
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 rng = np.random.default_rng(2026)
 
@@ -47,7 +47,7 @@ def style(ax):
     ax.set_axisbelow(True)
 
 
-fig, (a, b) = plt.subplots(1, 2, figsize=(3.45, 2.45), gridspec_kw={"width_ratios": [2, 3]})
+fig, (a, b) = plt.subplots(1, 2, figsize=(3.45, 2.45), gridspec_kw={"width_ratios": [1, 1]})
 
 # A: per-participant mean engagement under each label, lines join the same person
 pm = trials.pivot_table(index="participant", columns="condition", values="nes")
@@ -63,12 +63,12 @@ a.set_xlabel("Declared author")
 a.set_title("A  Engagement", loc="left", fontweight="bold")
 style(a)
 
-# B: heart-rate synchrony of every pair of listeners, by how many of the two saw the Human label
-for x, t in enumerate(["AA", "HA", "HH"]):
+# B: heart-rate synchrony of the pairs whose two listeners heard the same label (the pairs in the H2b model)
+for x, t in enumerate(["AA", "HH"]):
     raincloud(b, pairs.loc[pairs["pair_type"] == t, "z"], x, COL[t], side=-1, width=0.38, dot_size=3, dot_alpha=0.45, jitter=0.10)
 b.axhline(0, color=INK2, lw=0.7, ls=(0, (3, 2)))
-b.set_xticks([0, 1, 2]); b.set_xticklabels(["Both\nAI", "One\neach", "Both\nHuman"])
-b.set_xlim(-0.6, 2.45)
+b.set_xticks([0, 1]); b.set_xticklabels(["Both\nAI", "Both\nHuman"])
+b.set_xlim(-0.6, 1.45)
 b.set_ylabel("Pair HR synchrony (Fisher z)")
 b.set_xlabel("Labels heard by the pair")
 b.set_title("B  Heart-rate synchrony", loc="left", fontweight="bold")

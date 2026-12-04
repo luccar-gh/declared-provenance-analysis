@@ -21,9 +21,9 @@ Our hypotheses were
 
 ## Main results
 
-- **H1 was supported.** Engagement was about half a point higher (on the 1 to 7 scale) with the Human label (p = .006).
+- **H1 was supported.** Engagement was about half a point higher (on the 1 to 7 scale) with the Human label (p = .005).
 - **H2a was partly supported.** Heart rates synchronised above chance in two of the four stories, but which stories passed the test depended on how the data were cleaned.
-- **H2b was not supported.** The label did not change heart rate synchrony (p = .90).
+- **H2b was not supported.** Pairs of listeners who both heard the Human label were not more synchronised than pairs who both heard the AI label (p = .58).
 
 All the numbers are in the `results/` folder and in the report.
 
@@ -62,7 +62,7 @@ jupyter nbconvert --to notebook --execute --inplace analysis_protocol.ipynb
 python report_figures.py
 ```
 
-The notebook writes processed tables to `data/processed/`, result tables to `results/` and figures to `figures/`. The random seeds are fixed, so the same data always give the same numbers. A full run takes a few minutes.
+The notebook writes processed tables to `data/processed/`, result tables to `results/` and figures to `figures/`. The random seeds are fixed, so the same data always give the same numbers. A full run takes about half an hour, mostly for the check of the pair model on 1,000 simulated data sets (`N_SIM` in the first cell).
 
 ## Use of AI
 

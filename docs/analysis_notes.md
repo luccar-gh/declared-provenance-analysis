@@ -31,15 +31,16 @@ In our data, one recording stopped during the first story and five segments had 
 We used a linear mixed model.
 
 ```
-NES ~ Label + Position + (1 | Participant) + (1 | Story)
+NES ~ Label + (1 | Participant) + (1 | Story)
 ```
 
-- **Label** (AI = 0, Human = 1) is the effect we want to test.
-- **Position** (1st to 4th, as a category) takes care of order effects, because the random labels were not balanced across positions.
+- **Label** (AI = 0, Human = 1) is the effect we want to test, and the only fixed effect.
 - **Participant** has a random intercept, because some people give higher scores to everything.
 - **Story** has a random intercept, because some stories are simply more engaging. It is random and not fixed because our four stories are only a sample of the stories we could have used.
 
 Participant and Story are crossed, since everyone heard every story. statsmodels fits this as two variance components inside one group.
+
+**Position.** The random labels were not balanced across positions (1st to 4th), so order could matter. Position is not a question of the study, so we treated it as a covariate and kept it only if it improved the model: a likelihood ratio test compares the model with and without Position (as a category, 3 df). It did not improve it (p = .23), so it is not in the final model. The model with Position is one of the sensitivity analyses and gives the same result.
 
 We did not want to rely on one test only. The label effect was tested with a Wald z-test (REML fit), a likelihood ratio test (ML fits with and without Label) and a permutation test. In the permutation test, the labels are shuffled 5,000 times inside each participant, so everyone keeps two Human and two AI labels, and the test statistic is computed again each time. As a simple check, we also compare each participant's mean score under the two labels with a paired t-test and a Wilcoxon test.
 
@@ -49,29 +50,28 @@ For each story, we compute the Pearson correlation between the heart rate segmen
 
 ## 6. H2b, does the label change synchrony?
 
-Our protocol planned to give each listener one synchrony value, their mean correlation with everyone else (ISC). But the values of two listeners share the correlation between them, so they are not independent. Instead, we model the pairs directly, one row per pair of listeners of the same story.
+Our protocol planned to give each listener one synchrony value, their mean correlation with everyone else (ISC). But the values of two listeners share the correlation between them, so they are not independent. Instead, we model the pairs directly, one row per pair of listeners of the same story. We only use the pairs in which both listeners heard the same label, both Human (HH) or both AI (AA), so that every pair has one condition. Mixed pairs are not used.
 
 ```
-z ~ n_Human + Position + (1 | Person) + (1 | Story)
+z ~ Label + (1 | Person) + (1 | Story)
 ```
 
-- **n_Human** (0, 1 or 2) is how many of the two listeners heard the Human label.
-- **Position** counts how many of the two heard the story at each position.
+- **Label** (AA = 0, HH = 1) is the effect we want to test, and the only fixed effect.
 - **Person** has one random intercept per person. It enters every pair that person is part of, so the model knows that pairs which share a person are related. Some people's heart rate just tends to match others more, and this keeps one person like that from changing the result for the labels.
 - **Story** has a random intercept, like in H1.
 
-statsmodels has no ready option for this kind of model, so we built the person part of the design by hand. Before using it, we tested it on 100 simulated data sets with exactly our pairs, people and positions, and with values we chose ourselves. The model found those values again (`results/pair_model_simulation.csv`). The label effect is tested with the Wald test, the likelihood ratio test and 2,000 label permutations, in the same way as for H1.
+statsmodels has no ready option for this kind of model, so we built the person part of the design by hand. Before using it, we tested it on 1,000 simulated data sets with exactly our pairs, people and labels, and with values we chose ourselves. The model found those values again (`results/pair_model_simulation.csv`). The label effect is tested with the Wald test, the likelihood ratio test and 2,000 label permutations, in the same way as for H1. Because the labels change in each permutation, the HH and AA pairs are selected again from the shuffled labels every time.
 
 ## 7. Checks
 
-- **Assumptions.** Residuals close to normal (Shapiro–Wilk), no funnel shape against the fitted values, and no collinearity between predictors (variance inflation factors below 2). See `figures/residual_checks.png`.
+- **Assumptions.** Residuals close to normal (Shapiro–Wilk), no funnel shape against the fitted values, and no collinearity, since each model has a single fixed effect. See `figures/residual_checks.png`.
 - **Outliers.** Values 3 SD or more from the mean are kept, because they are not measurement errors, and the models are run again without them.
-- **Sensitivity.** We repeated the analysis with other reasonable choices. For H1, Story as a fixed effect and a random slope for Label. For H2, removing 0 or 30 s instead of 60 s, cubic instead of linear interpolation, the 5% rule with Firstbeat's own flags, Story as a fixed effect, and without the outlier pairs. The tables are `results/sensitivity_h1.csv` and `results/sensitivity_h2.csv`.
+- **Sensitivity.** We repeated the analysis with other reasonable choices. For H1, Story as a fixed effect, Position as a covariate and a random slope for Label. For H2, removing 0 or 30 s instead of 60 s, cubic instead of linear interpolation, the 5% rule with Firstbeat's own flags, Story as a fixed effect, and without the outlier pairs. The tables are `results/sensitivity_h1.csv` and `results/sensitivity_h2.csv`.
 
 ## 8. Changes from the original plan
 
 - Our protocol planned two groups with opposite labels. In the end the session script gave each person two Human and two AI labels at random, so there is no group term in the models.
-- After the course instructor saw a preliminary analysis of the first five participants, we removed the first 60 s of each story, made Story a random effect and switched to the pair model for H2b. These choices were fixed before the full data set was analysed.
+- Some choices (removing the first 60 s of each story, Story as a random effect and the pair model for H2b) were made after a first look at the data of the first participants. They were fixed before the full data set was analysed.
 - We planned to check the alignment of the two clocks with the stand-up step, but its time was not logged. The alignment relies on the clock times in the session log and the sensor file, which have a precision of one second.
 - The protocol planned R (lme4). We used Python (statsmodels), which gives no small-sample degrees of freedom for the Wald test. This is one reason why we also used the likelihood ratio and permutation tests.
 
@@ -79,4 +79,4 @@ statsmodels has no ready option for this kind of model, so we built the person p
 
 - With 22 participants, the smallest effect we could reliably detect was about dz = 0.63. The H2b result shows that any label effect on synchrony is small, not that there is none.
 - Heart rate synchrony between listeners was small, and which stories reached significance depended on the cleaning choices.
-- We did not check if participants believed the labels.
+- We checked if participants believed the labels only in a sample of them, where the labels were believed.
